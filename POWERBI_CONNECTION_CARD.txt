@@ -1,0 +1,158 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                    POWER BI CONNECTION - QUICK REFERENCE                     ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ ✅ DATABASE IS READY - ALL CHECKS PASSED                                    │
+│    • Database: analytics_db EXISTS                                          │
+│    • Table: edi_error_analytics with 5 records                              │
+│    • View: vw_edi_error_summary CREATED                                     │
+│    • Authentication: WORKING                                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP-BY-STEP CONNECTION                                                     │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+1️⃣  OPEN POWER BI DESKTOP
+
+2️⃣  GET DATA
+    • Click: Get Data
+    • Select: More...
+    • Search: PostgreSQL
+    • Select: PostgreSQL database
+    • Click: Connect
+
+3️⃣  ENTER SERVER DETAILS (Type EXACTLY as shown)
+    ┌────────────────────────────────────────┐
+    │ Server:   localhost                    │
+    │ Database: analytics_db                 │
+    └────────────────────────────────────────┘
+    • Click: OK
+
+4️⃣  AUTHENTICATION
+    ┌────────────────────────────────────────┐
+    │ Type: Database                         │
+    │ Username: analytics_user               │
+    │ Password: analytics_pass               │
+    └────────────────────────────────────────┘
+    • Click: Connect
+
+5️⃣  SELECT DATA
+    In the Navigator window:
+    ✅ CHECK: vw_edi_error_summary
+    ❌ UNCHECK: edi_error_analytics (to avoid duplicate gkey error)
+
+    • Click: Load
+
+6️⃣  DONE!
+    You should see 5 records loaded
+    No errors about duplicate gkey values!
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ TROUBLESHOOTING                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+❌ ERROR: "database analytics_db does not exist"
+   TRY:
+   • Use 127.0.0.1 instead of localhost
+   • Add port: localhost:5432
+   • Run: .\test-powerbi-connection.ps1
+   • See: FIX_POWERBI_CONNECTION_ERROR.md
+
+❌ ERROR: "duplicate value for gkey"
+   TRY:
+   • Use vw_edi_error_summary (not edi_error_analytics)
+   • See: POWERBI_QUICK_FIX.md
+
+❌ ERROR: "password authentication failed"
+   RUN:
+   docker exec postgres_analytics psql -U analytics_user -d postgres \
+     -c "ALTER USER analytics_user WITH PASSWORD 'analytics_pass';"
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ VERIFY BEFORE CONNECTING                                                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Run this PowerShell command:
+  .\test-powerbi-connection.ps1
+
+Should show: "ALL CHECKS PASSED"
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ SAMPLE DATA YOU'LL SEE                                                      │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+After loading, you should see 5 records:
+
+  id | gkey | error_code       | severity
+  ───┼──────┼──────────────────┼──────────
+  1  | 55   | CONNECTION_ERROR | ERROR
+  2  | 248  | VALIDATION_ERROR | WARNING
+  3  | 248  | DATA_ERROR       | ERROR     ← gkey 248 repeats (OK!)
+  4  | 350  | PROCESS_SUCCESS  | INFO
+  5  | 55   | TIMEOUT_ERROR    | ERROR     ← gkey 55 repeats (OK!)
+
+  ✅ Duplicate gkey values are NORMAL and EXPECTED!
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ ALTERNATIVE: If Standard Connection Fails                                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+TRY THESE VARIATIONS:
+
+Option A: Use IP Address
+  Server: 127.0.0.1
+  Database: analytics_db
+
+Option B: Include Port
+  Server: localhost:5432
+  Database: analytics_db
+
+Option C: Use Different Format
+  Server: localhost
+  Database: analytics_db
+  Advanced Options → Check "Include column headers"
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ RECOMMENDED VISUALS AFTER CONNECTION                                        │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+1. CARD: Total Errors
+   Field: id (Count) → Should show: 5
+
+2. PIE CHART: By Severity
+   Legend: severity
+   Values: id (Count)
+
+3. TABLE: Recent Errors
+   Columns: id, gkey, error_code, severity
+
+4. BAR CHART: By Error Code
+   Axis: error_code
+   Values: id (Count)
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ SUPPORT FILES CREATED                                                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  📄 FIX_POWERBI_CONNECTION_ERROR.md  - Detailed connection guide
+  📄 POWERBI_QUICK_FIX.md             - Fix duplicate gkey error
+  📄 test-powerbi-connection.ps1      - Verify setup ready
+  📄 fix-powerbi-error.ps1            - Diagnose issues
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ QUICK TEST                                                                  │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+To verify everything is ready:
+  .\test-powerbi-connection.ps1
+
+To see your data:
+  docker exec postgres_analytics psql -U analytics_user -d analytics_db \
+    -c "SELECT * FROM vw_edi_error_summary;"
+
+═══════════════════════════════════════════════════════════════════════════════
+                         YOU'RE ALL SET! 🚀
+═══════════════════════════════════════════════════════════════════════════════
+

@@ -1,0 +1,1220 @@
+# 📚 COMPLETE PROJECT GUIDE FOR BEGINNERS
+# Real-Time Data Pipeline: SQL Server → Kafka → PostgreSQL → Power BI
+
+================================================================================
+TABLE OF CONTENTS
+================================================================================
+
+1. What is This Project?
+2. Why Does This Project Exist?
+3. Understanding the Components
+4. How Data Flows (Step-by-Step)
+5. Architecture Diagram (Text Version)
+6. What's Running Where?
+7. Complete Setup Instructions
+8. How to Run the Project
+9. How to Test the Pipeline
+10. Understanding Each Component in Detail
+11. Common Questions (FAQ)
+12. Troubleshooting Guide
+13. Files and Their Purpose
+14. Glossary of Terms
+
+================================================================================
+1. WHAT IS THIS PROJECT?
+================================================================================
+
+This is a REAL-TIME DATA PIPELINE that automatically moves data from one
+database to another, allowing you to see business intelligence reports in
+Power BI almost instantly.
+
+SIMPLE EXPLANATION:
+When someone inserts or updates data in SQL Server, it automatically appears
+in Power BI within 10-20 seconds, without any manual work!
+
+TECHNICAL EXPLANATION:
+This is a Change Data Capture (CDC) pipeline that streams database changes
+from SQL Server to PostgreSQL via Apache Kafka, enabling near real-time
+analytics in Power BI.
+
+REAL-WORLD EXAMPLE:
+Imagine you have an online store. When a customer places an order in your
+database, your CEO can see that sale on their Power BI dashboard in their
+office, LIVE, within seconds - without refreshing anything or running
+any reports manually!
+
+================================================================================
+2. WHY DOES THIS PROJECT EXIST?
+================================================================================
+
+BUSINESS PROBLEM:
+- Companies have operational data in SQL Server (transactions, orders, errors)
+- Business analysts need to see this data in Power BI for reports
+- Traditional approach: Copy data manually or wait for nightly batch jobs
+- PROBLEM: Data is hours or days old by the time analysts see it!
+
+OUR SOLUTION:
+- Automatically detect changes in SQL Server
+- Stream those changes in real-time
+- Land them in an analytics database (PostgreSQL)
+- Power BI shows near real-time data
+
+WHY THIS MATTERS:
+- Faster decision making (see problems immediately)
+- No manual data exports
+- Always up-to-date dashboards
+- Scalable to millions of records
+
+================================================================================
+3. UNDERSTANDING THE COMPONENTS
+================================================================================
+
+Think of this project as a FACTORY PRODUCTION LINE. Each component has a job:
+
+┌─────────────────────────────────────────────────────────────────────┐
+│ COMPONENT                | ROLE                    | ANALOGY         │
+├─────────────────────────────────────────────────────────────────────┤
+│ SQL Server              | Source Database         | Raw Materials   │
+│ CDC (Change Data Capt.) | Detect Changes          | Quality Inspector│
+│ Producer (Python)       | Read Changes            | Picker          │
+│ Kafka                   | Message Queue           | Conveyor Belt   │
+│ Consumer (Python)       | Process Messages        | Assembler       │
+│ PostgreSQL              | Analytics Database      | Warehouse       │
+│ Power BI                | Visualization Tool      | Dashboard       │
+└─────────────────────────────────────────────────────────────────────┘
+
+DETAILED EXPLANATION OF EACH:
+
+A. SQL SERVER (Source Database)
+   - What: Microsoft's enterprise database
+   - Where: On your computer or VM
+   - Contains: N4Universal database with edi_error table
+   - Purpose: Stores operational/transactional data
+   - You: Insert data here to test
+
+B. CDC (Change Data Capture)
+   - What: SQL Server feature that tracks changes
+   - How: Creates shadow tables that log INSERT/UPDATE/DELETE
+   - Purpose: Knows what changed without querying the whole table
+   - Analogy: Like a security camera recording who enters/exits
+
+C. PRODUCER (Python Script)
+   - File: producer/main.py
+   - What: Python program that reads CDC data
+   - How: Polls SQL Server every 5 seconds
+   - Purpose: Finds new changes and sends to Kafka
+   - Analogy: Mail carrier picking up letters
+
+D. KAFKA (Streaming Platform)
+   - What: Distributed messaging system
+   - Where: Docker container
+   - How: Receives messages from Producer, holds them in topics
+   - Purpose: Reliable message delivery (even if consumer is down)
+   - Analogy: Post office sorting center
+
+E. CONSUMER (Python Script)
+   - File: consumer/main_postgres.py
+   - What: Python program that reads from Kafka
+   - How: Listens continuously for new messages
+   - Purpose: Takes messages and inserts into PostgreSQL
+   - Analogy: Mail carrier delivering letters
+
+F. POSTGRESQL (Analytics Database)
+   - What: Open-source database optimized for analytics
+   - Where: Local installation on your computer
+   - Database: n4_analytics
+   - Purpose: Stores data in format optimized for Power BI
+   - Why separate from SQL Server: Don't slow down operational system
+
+G. POWER BI (Business Intelligence Tool)
+   - What: Microsoft's data visualization platform
+   - How: Connects to PostgreSQL, queries data
+   - Purpose: Shows charts, graphs, dashboards
+   - Refresh: Manual click or scheduled
+
+================================================================================
+4. HOW DATA FLOWS (STEP-BY-STEP)
+================================================================================
+
+Let's trace ONE record from SQL Server to Power BI:
+
+STEP 1: DATA INSERTED (You do this)
+--------
+Location: SQL Server (N4Universal.edi_error)
+Action: You run an INSERT statement in SSMS
+Example:
+  INSERT INTO edi_error (ediproc_gkey, msg_key, severity, ...)
+  VALUES (999, 'CONNECTION_ERROR', 'ERROR', ...);
+
+Time: 0 seconds
+Result: New row in edi_error table
+
+STEP 2: CDC DETECTS CHANGE (Automatic - SQL Server)
+--------
+Location: SQL Server CDC system
+Action: CDC writes the change to cdc.dbo_edi_error_CT table
+What's recorded:
+  - The operation (INSERT)
+  - The data (all columns)
+  - LSN (Log Sequence Number - like a timestamp/version)
+
+Time: +1 second (instant)
+Result: Change is logged in CDC table
+
+STEP 3: PRODUCER DISCOVERS CHANGE (Python Script)
+--------
+Location: Producer (producer/main.py running on your PC)
+Action:
+  - Polls SQL Server every 5 seconds
+  - Queries CDC table for new LSNs since last check
+  - Finds the INSERT you just did
+  - Reads all the data from CDC table
+
+Time: +0-5 seconds (depends when poll happens)
+Result: Producer has the data in memory
+
+STEP 4: PRODUCER PUBLISHES TO KAFKA (Python → Kafka)
+--------
+Location: Producer sends to Kafka container
+Action:
+  - Converts data to JSON format
+  - Publishes message to "edi_error_events" topic
+  - Gets confirmation from Kafka
+  - Updates LSN file so it doesn't re-process
+
+Example Message:
+  {
+    "gkey": 999,
+    "msg_key": "CONNECTION_ERROR",
+    "severity": "ERROR",
+    "operation": "INSERT",
+    ...
+  }
+
+Time: +1 second
+Result: Message is in Kafka topic
+
+STEP 5: KAFKA STORES MESSAGE (Message Queue)
+--------
+Location: Kafka broker (Docker container)
+Action:
+  - Receives message
+  - Stores in edi_error_events topic
+  - Keeps until consumer reads it
+  - Can handle thousands of messages per second
+
+Time: +1 second
+Result: Message queued and waiting
+
+STEP 6: CONSUMER RECEIVES MESSAGE (Python Script)
+--------
+Location: Consumer (consumer/main_postgres.py running on your PC)
+Action:
+  - Continuously listening to Kafka topic
+  - Instantly receives message when it arrives
+  - Deserializes JSON back to data
+
+Time: +1 second
+Result: Consumer has the data in memory
+
+STEP 7: CONSUMER WRITES TO POSTGRESQL (Python → PostgreSQL)
+--------
+Location: Consumer writes to local PostgreSQL
+Action:
+  - Converts data to SQL INSERT statement
+  - Connects to PostgreSQL (localhost:5432/n4_analytics)
+  - Inserts into edi_error_analytics table
+  - Commits transaction
+
+Example SQL:
+  INSERT INTO edi_error_analytics
+  (gkey, msg_key, severity, cdc_operation, ...)
+  VALUES (999, 'CONNECTION_ERROR', 'ERROR', 'INSERT', ...);
+
+Time: +1 second
+Result: Data is now in PostgreSQL!
+
+STEP 8: POWER BI DISPLAYS DATA (When you click Refresh)
+--------
+Location: Power BI Desktop on your PC
+Action:
+  - You click the Refresh button
+  - Power BI queries PostgreSQL
+  - Retrieves latest data from vw_edi_error_summary view
+  - Updates all visuals with new data
+
+Time: Instant when you refresh
+Result: You see the new error in your dashboard!
+
+TOTAL TIME: ~10-20 seconds from SQL Server INSERT to PostgreSQL
+POWER BI: Shows new data when you click Refresh
+
+================================================================================
+5. ARCHITECTURE DIAGRAM (TEXT VERSION)
+================================================================================
+
+YOUR COMPUTER (Local Windows Machine)
+┌───────────────────────────────────────────────────────────────────┐
+│                                                                    │
+│  ┌─────────────────┐                                              │
+│  │  SQL SERVER     │  ← You insert data here                      │
+│  │  N4Universal DB │                                              │
+│  │  edi_error tbl  │                                              │
+│  └────────┬────────┘                                              │
+│           │                                                        │
+│           │ (CDC enabled - tracks changes)                        │
+│           │                                                        │
+│           ↓                                                        │
+│  ┌─────────────────┐                                              │
+│  │  PRODUCER       │  ← Python script (main.py)                   │
+│  │  (Python)       │    Polls every 5 seconds                     │
+│  └────────┬────────┘                                              │
+│           │                                                        │
+│           │ Publishes JSON messages                               │
+│           │                                                        │
+│           ↓                                                        │
+│  ╔═════════════════╗                                              │
+│  ║  DOCKER         ║                                              │
+│  ║  ┌───────────┐  ║                                              │
+│  ║  │  KAFKA    │  ║  ← Message broker (streaming)                │
+│  ║  │  Topic:   │  ║    Topic: edi_error_events                   │
+│  ║  │  edi_error│  ║                                              │
+│  ║  └─────┬─────┘  ║                                              │
+│  ║        │        ║                                              │
+│  ║  ┌─────────┐    ║                                              │
+│  ║  │Zookeeper│    ║  ← Coordinates Kafka                         │
+│  ║  └─────────┘    ║                                              │
+│  ║                 ║                                              │
+│  ║  ┌─────────┐    ║                                              │
+│  ║  │Kafka-UI │    ║  ← Web interface (port 8080)                 │
+│  ║  └─────────┘    ║                                              │
+│  ╚═════════════════╝                                              │
+│           │                                                        │
+│           │ Consumer subscribes to topic                          │
+│           │                                                        │
+│           ↓                                                        │
+│  ┌─────────────────┐                                              │
+│  │  CONSUMER       │  ← Python script (main_postgres.py)          │
+│  │  (Python)       │    Listens continuously                      │
+│  └────────┬────────┘                                              │
+│           │                                                        │
+│           │ Inserts data                                          │
+│           │                                                        │
+│           ↓                                                        │
+│  ┌─────────────────┐                                              │
+│  │  POSTGRESQL     │  ← Local PostgreSQL 18                       │
+│  │  n4_analytics   │    Analytics database                        │
+│  │  edi_error_     │                                              │
+│  │    analytics    │                                              │
+│  └────────┬────────┘                                              │
+│           │                                                        │
+│           │ Power BI queries                                      │
+│           │                                                        │
+│           ↓                                                        │
+│  ┌─────────────────┐                                              │
+│  │  POWER BI       │  ← You see dashboards here                   │
+│  │  Dashboard      │    Click Refresh to update                   │
+│  └─────────────────┘                                              │
+│                                                                    │
+└───────────────────────────────────────────────────────────────────┘
+
+DATA FLOW (Follow the arrows):
+YOU → SQL Server → Producer → Kafka → Consumer → PostgreSQL → Power BI
+
+================================================================================
+6. WHAT'S RUNNING WHERE?
+================================================================================
+
+RUNNING ON YOUR COMPUTER (Windows):
+✓ SQL Server (could be local or on a VM)
+✓ PostgreSQL 18 (service: postgresql-x64-18)
+✓ Producer Python script (producer/main.py)
+✓ Consumer Python script (consumer/main_postgres.py)
+✓ Power BI Desktop
+
+RUNNING IN DOCKER CONTAINERS:
+✓ Kafka (message broker)
+✓ Zookeeper (Kafka coordinator)
+✓ Kafka-UI (web interface)
+
+NOT USING (Even though it exists):
+✗ Docker PostgreSQL container (analytics_db) - disabled in favor of local
+
+NETWORK PORTS USED:
+- SQL Server: 1433 (default) or VM IP
+- PostgreSQL: 5432 (localhost)
+- Kafka: 29092 (producer/consumer connections)
+- Kafka Internal: 9092 (internal Docker)
+- Kafka-UI: 8080 (web browser)
+- Zookeeper: 2181
+
+================================================================================
+7. COMPLETE SETUP INSTRUCTIONS
+================================================================================
+
+PREREQUISITES (What you need installed):
+✓ Windows 10/11
+✓ Docker Desktop (for Kafka)
+✓ Python 3.11+ (with pip)
+✓ PostgreSQL 18 (local installation)
+✓ SQL Server (local or VM)
+✓ Power BI Desktop
+✓ SQL Server Management Studio (SSMS)
+
+SETUP CHECKLIST:
+
+[✓] 1. Docker is installed and running
+[✓] 2. PostgreSQL service is running
+[✓] 3. SQL Server is accessible
+[✓] 4. Python packages installed (requirements.txt)
+[✓] 5. CDC enabled on SQL Server database
+[✓] 6. PostgreSQL database and tables created
+[✓] 7. Kafka containers started
+
+DETAILED SETUP STEPS:
+
+STEP 1: Verify Docker
+Command: docker --version
+Expected: Docker version 20.x or higher
+
+STEP 2: Verify PostgreSQL
+Command: Get-Service postgresql-x64-18
+Expected: Status = Running
+
+STEP 3: Verify SQL Server
+Command: sqlcmd -S localhost -U sa -P "yourpassword" -Q "SELECT @@VERSION"
+Expected: SQL Server version info
+
+STEP 4: Install Python Dependencies
+Command:
+  cd "C:\powerbi work\producer"
+  pip install -r requirements.txt
+  cd "C:\powerbi work\consumer"
+  pip install -r requirements.txt
+
+STEP 5: Enable CDC on SQL Server
+Run in SSMS:
+  USE N4Universal;
+  EXEC sys.sp_cdc_enable_db;
+  EXEC sys.sp_cdc_enable_table
+    @source_schema = N'dbo',
+    @source_name = N'edi_error',
+    @role_name = NULL;
+
+STEP 6: Create PostgreSQL Database
+Already done! The table and view exist in n4_analytics.
+
+STEP 7: Start Kafka
+Command:
+  cd "C:\powerbi work"
+  docker-compose up -d
+
+Wait for all containers to be healthy.
+
+================================================================================
+8. HOW TO RUN THE PROJECT
+================================================================================
+
+You need to start 3 things in order:
+
+┌──────────────────────────────────────────────────────────────────┐
+│ STARTING ORDER (Important!)                                      │
+├──────────────────────────────────────────────────────────────────┤
+│ 1. Docker (Kafka)           - Foundation                        │
+│ 2. Producer (Python)        - Reads from SQL Server             │
+│ 3. Consumer (Python)        - Writes to PostgreSQL              │
+└──────────────────────────────────────────────────────────────────┘
+
+TERMINAL 1: Start Docker
+──────────────────────────
+cd "C:\powerbi work"
+docker-compose up -d
+
+WAIT FOR:
+✓ Container zookeeper started
+✓ Container kafka started
+✓ Container kafka-ui started
+
+VERIFY:
+docker ps
+
+You should see 3 containers running.
+
+TERMINAL 2: Start Producer
+──────────────────────────
+cd "C:\powerbi work\producer"
+python main.py
+
+WAIT FOR:
+INFO - Starting CDC Producer for N4Universal database...
+INFO - Polling for changes every 5 seconds...
+
+KEEP THIS TERMINAL OPEN AND RUNNING!
+
+YOU'LL SEE (when data changes):
+INFO - Found 1 changes from edi_error
+INFO - Message delivered to edi_error_events [0]
+
+TERMINAL 3: Start Consumer
+──────────────────────────
+cd "C:\powerbi work\consumer"
+python main_postgres.py
+
+WAIT FOR:
+INFO - PostgreSQL table edi_error_analytics created/verified successfully
+INFO - ✓ Consumer started - Subscribed to: ['edi_error_events']
+INFO - ✓ Writing directly to PostgreSQL: localhost:5432/n4_analytics
+INFO - Waiting for messages...
+
+KEEP THIS TERMINAL OPEN AND RUNNING!
+
+YOU'LL SEE (when data arrives):
+INFO - Received message from edi_error_events: gkey=999, operation=INSERT
+INFO - ✓ Inserted record gkey=999 to PostgreSQL (operation=INSERT)
+
+ALL 3 ARE NOW RUNNING!
+────────────────────────
+✓ Kafka (in background)
+✓ Producer (Terminal 2 - monitoring SQL Server)
+✓ Consumer (Terminal 3 - monitoring Kafka)
+
+The pipeline is NOW LIVE and waiting for data!
+
+================================================================================
+9. HOW TO TEST THE PIPELINE
+================================================================================
+
+METHOD 1: AUTOMATED TEST (Easiest)
+───────────────────────────────────
+
+Open a 4th PowerShell terminal:
+
+cd "C:\powerbi work"
+.\test-full-pipeline.ps1
+
+This will:
+1. Check all services are running
+2. Insert test data into SQL Server
+3. Wait 15 seconds
+4. Verify data arrived in PostgreSQL
+5. Show you the results
+
+EXPECTED OUTPUT:
+✅ ✅ ✅  PIPELINE IS WORKING!  ✅ ✅ ✅
+
+If you see this, everything works!
+
+METHOD 2: MANUAL TEST (More Control)
+─────────────────────────────────────
+
+STEP 1: Insert Data in SQL Server
+Open SQL Server Management Studio (SSMS)
+Connect to your SQL Server
+Run this query:
+
+USE N4Universal;
+GO
+
+INSERT INTO edi_error (
+    ediproc_gkey,
+    msg_key,
+    severity,
+    created,
+    creator,
+    msg_parms_string,
+    is_active
+)
+VALUES (
+    88888,                              -- Unique ID
+    'MANUAL_TEST_ERROR',                -- Error code
+    'ERROR',                            -- Severity
+    GETDATE(),                          -- Time
+    'TEST_USER',                        -- Who created
+    'This is my manual test!',          -- Message
+    1                                   -- Active
+);
+GO
+
+-- Verify it's in SQL Server
+SELECT TOP 1 * FROM edi_error ORDER BY gkey DESC;
+GO
+
+STEP 2: Watch the Producer Terminal
+In Terminal 2 (Producer), you should see within 5 seconds:
+
+INFO - Found 1 changes from edi_error
+INFO - Message delivered to edi_error_events [0] @offset 123
+
+This means: Producer found your change and sent it to Kafka!
+
+STEP 3: Watch the Consumer Terminal
+In Terminal 3 (Consumer), you should see within 1 second:
+
+INFO - Received message from edi_error_events: gkey=88888, operation=INSERT
+INFO - ✓ Inserted record gkey=88888 to PostgreSQL (operation=INSERT)
+
+This means: Consumer received from Kafka and inserted to PostgreSQL!
+
+STEP 4: Verify in PostgreSQL
+Run this in PowerShell:
+
+python -c "import psycopg2; conn = psycopg2.connect(host='localhost', database='n4_analytics', user='postgres', password='root'); cursor = conn.cursor(); cursor.execute('SELECT id, gkey, msg_key, severity FROM edi_error_analytics WHERE gkey=88888;'); print(cursor.fetchone()); cursor.close(); conn.close()"
+
+EXPECTED OUTPUT:
+(14, 88888, 'MANUAL_TEST_ERROR', 'ERROR')
+
+This means: Your data is now in PostgreSQL!
+
+STEP 5: See in Power BI
+1. Open Power BI Desktop
+2. Get Data → PostgreSQL Database
+3. Server: localhost
+4. Database: n4_analytics
+5. Username: postgres
+6. Password: root
+7. Select: vw_edi_error_summary
+8. Click Load
+
+Create a simple table visual showing:
+- id
+- gkey
+- error_code
+- severity
+
+You should see your gkey=88888 record!
+
+Every time you insert in SQL Server:
+- Wait 10-20 seconds
+- Click Refresh in Power BI
+- See the new data!
+
+METHOD 3: CHECK KAFKA UI (Optional)
+────────────────────────────────────
+
+1. Open browser: http://localhost:8080
+2. Click on "edi_error_events" topic
+3. Click "Messages"
+4. You'll see all the messages flowing through!
+
+This is useful for debugging - you can see if Producer is sending messages.
+
+================================================================================
+10. UNDERSTANDING EACH COMPONENT IN DETAIL
+================================================================================
+
+COMPONENT 1: SQL SERVER & CDC
+──────────────────────────────
+
+What is CDC (Change Data Capture)?
+- A SQL Server feature that tracks changes to tables
+- When you INSERT/UPDATE/DELETE, SQL Server logs it
+- Creates shadow tables like: cdc.dbo_edi_error_CT
+- Stores: Operation type, old values, new values, LSN (version number)
+
+Why use CDC instead of triggers?
+- Minimal performance impact
+- Asynchronous (doesn't slow down your INSERT)
+- Can read changes in batches
+- Industry standard for data integration
+
+LSN (Log Sequence Number):
+- Unique identifier for each change
+- Like a timestamp but more precise
+- Format: Binary(10) - Example: 0x00000027000003f80003
+- Producer tracks LSN to know where it left off
+
+COMPONENT 2: PRODUCER (Python Script)
+──────────────────────────────────────
+
+File: producer/main.py
+
+Key Concepts:
+
+1. POLLING:
+   - Runs in infinite loop
+   - Every 5 seconds, queries CDC tables
+   - Looks for LSNs greater than last processed
+
+2. LSN TRACKING:
+   - Saves last processed LSN to file: edi_error_lsn.txt
+   - On restart, reads file and continues from there
+   - Never processes same change twice
+
+3. KAFKA PRODUCER:
+   - Uses confluent-kafka Python library
+   - Connects to localhost:29092 (Kafka broker)
+   - Publishes to topic: edi_error_events
+   - Waits for delivery confirmation
+
+4. ERROR HANDLING:
+   - If SQL Server is down, logs error and retries
+   - If Kafka is down, messages queue in memory
+   - Graceful shutdown on Ctrl+C
+
+Configuration Points:
+- Line 12: SQL Server connection string
+- Line 15: Kafka broker address
+- Line 124: Polling interval (5 seconds)
+
+COMPONENT 3: KAFKA (Message Broker)
+────────────────────────────────────
+
+Why Kafka?
+- Handles millions of messages per second
+- Stores messages reliably (won't lose data)
+- Decouples Producer and Consumer
+- Consumer can restart and catch up
+
+Key Concepts:
+
+1. TOPICS:
+   - Like folders for messages
+   - Our topic: edi_error_events
+   - Can have multiple topics for different tables
+
+2. PARTITIONS:
+   - Topics split into partitions for parallelism
+   - We use 1 partition (simple setup)
+
+3. OFFSETS:
+   - Each message has an offset (sequence number)
+   - Consumer tracks offset
+   - Can replay messages from any offset
+
+4. RETENTION:
+   - Messages kept for 7 days by default (configurable)
+   - Old messages auto-deleted to save space
+
+Docker Compose Configuration:
+- Zookeeper: Manages Kafka cluster
+- Kafka: The broker
+- Kafka-UI: Web interface for debugging
+
+COMPONENT 4: CONSUMER (Python Script)
+──────────────────────────────────────
+
+File: consumer/main_postgres.py
+
+Key Concepts:
+
+1. SUBSCRIPTION:
+   - Subscribes to topic: edi_error_events
+   - Receives messages as they arrive (push model)
+   - Runs in infinite loop
+
+2. CONSUMER GROUP:
+   - Group ID: analytics_consumer_group
+   - Allows multiple consumers to share workload
+   - We have 1 consumer (simple setup)
+
+3. OFFSET MANAGEMENT:
+   - auto.offset.reset: 'earliest'
+   - Means: On first run, read all old messages
+   - On restart: Continue from last committed offset
+
+4. DATABASE INSERTION:
+   - Connects to PostgreSQL
+   - Converts JSON message to SQL INSERT
+   - Commits transaction
+   - Acknowledges message to Kafka
+
+5. ERROR HANDLING:
+   - If PostgreSQL is down, logs error
+   - Message stays in Kafka (not lost)
+   - Retries when PostgreSQL comes back
+
+Configuration Points:
+- Line 20-26: PostgreSQL connection
+- Line 11-15: Kafka connection
+- Line 17: Topics to subscribe
+
+COMPONENT 5: POSTGRESQL
+───────────────────────
+
+Why PostgreSQL for Analytics?
+- Free and open source
+- Excellent query performance for analytics
+- Great integration with Power BI
+- JSON support for semi-structured data
+
+Our Database Structure:
+
+DATABASE: n4_analytics
+
+TABLE: edi_error_analytics
+- id: Auto-increment primary key (ensures uniqueness)
+- gkey: Business key from source (CAN have duplicates!)
+- All edi_error columns
+- CDC metadata: cdc_operation, cdc_lsn
+- Timestamps: kafka_timestamp, inserted_at
+
+VIEW: vw_edi_error_summary
+- Clean column names (error_code vs msg_key)
+- Calculated fields (severity_level: 1-3)
+- Date/time breakdowns (error_date_only, error_hour)
+- Optimized for Power BI
+
+Why a View?
+- Hides complexity from Power BI users
+- Can change columns without breaking reports
+- Avoids "duplicate gkey" error in Power BI
+
+Indexes:
+- idx_edi_error_gkey: Fast lookups by gkey
+- idx_edi_error_severity: Fast filtering by severity
+- idx_edi_error_created: Fast date range queries
+
+COMPONENT 6: POWER BI
+─────────────────────
+
+Connection Mode:
+- IMPORT MODE: Loads data into Power BI (our setup)
+  - Fast queries (data in memory)
+  - Manual refresh needed
+  - Good for < 1 million rows
+
+- DirectQuery MODE: Queries PostgreSQL live
+  - Always fresh data
+  - Slower queries
+  - Good for very large datasets
+
+Refresh Strategy:
+- Desktop: Click Refresh button manually
+- Service: Schedule refresh (hourly, daily, etc.)
+- Streaming: Advanced setup for sub-second updates
+
+Best Practices:
+- Use the view (vw_edi_error_summary)
+- Create relationships using 'id' not 'gkey'
+- Add date filters to improve performance
+- Use aggregations for large datasets
+
+================================================================================
+11. COMMON QUESTIONS (FAQ)
+================================================================================
+
+Q1: How fast is "real-time"?
+────────────────────────────
+A: 10-20 seconds from SQL Server INSERT to PostgreSQL
+   - CDC detection: 1-2 seconds
+   - Producer polling: 0-5 seconds (polls every 5 sec)
+   - Kafka transit: <1 second
+   - Consumer processing: <1 second
+   - PostgreSQL insert: <1 second
+   - Power BI: Manual refresh (instant once clicked)
+
+Q2: Can I see data update automatically in Power BI?
+─────────────────────────────────────────────────────
+A: Power BI Desktop requires manual refresh (click button)
+   Power BI Service (online) can auto-refresh every 15min-1hour
+   True real-time requires streaming datasets (advanced)
+
+Q3: What happens if a component crashes?
+─────────────────────────────────────────
+A: Kafka ensures no data loss:
+   - Producer down: Changes accumulate in CDC tables
+   - Kafka down: Producer queues messages in memory
+   - Consumer down: Messages wait in Kafka
+   - PostgreSQL down: Consumer retries, messages stay in Kafka
+   When system recovers, everything catches up automatically!
+
+Q4: Can I process multiple tables?
+───────────────────────────────────
+A: Yes! The producer is already configured for 6 tables:
+   - edi_error
+   - edi_batch
+   - edi_interchange
+   - edi_transaction
+   - edi_session
+   - edi_trading_partners
+
+   Add consumer logic for each table!
+
+Q5: Why use both SQL Server AND PostgreSQL?
+────────────────────────────────────────────
+A: Separation of concerns:
+   - SQL Server: Operational database (fast writes)
+   - PostgreSQL: Analytics database (fast reads)
+   Don't slow down operations with heavy reports!
+
+Q6: Can this handle millions of records?
+─────────────────────────────────────────
+A: Yes! Kafka can handle millions/sec.
+   Bottleneck is usually PostgreSQL inserts.
+   Solution: Batch inserts (insert 100 rows at once)
+
+Q7: What if I insert data while the pipeline is down?
+──────────────────────────────────────────────────────
+A: CDC tracks ALL changes even if Producer is down.
+   When you restart Producer, it catches up!
+
+Q8: Why 3 Docker containers instead of 1?
+──────────────────────────────────────────
+A: Architecture requirement:
+   - Zookeeper: Cluster coordination
+   - Kafka: The broker
+   - Kafka-UI: Monitoring (optional)
+   They work together as one system.
+
+Q9: Can I use this in production?
+──────────────────────────────────
+A: With modifications:
+   - Add error logging
+   - Add monitoring/alerts
+   - Add retry logic
+   - Add data validation
+   - Use proper security (not hardcoded passwords)
+   - Scale to multiple consumers
+
+Q10: How do I stop the pipeline?
+─────────────────────────────────
+A: Press Ctrl+C in Producer terminal
+   Press Ctrl+C in Consumer terminal
+   Power BI keeps working (data already in PostgreSQL)
+
+================================================================================
+12. TROUBLESHOOTING GUIDE
+================================================================================
+
+PROBLEM: Producer can't connect to SQL Server
+──────────────────────────────────────────────
+SYMPTOMS:
+- Error: "Login failed for user"
+- Error: "Cannot connect to server"
+
+SOLUTIONS:
+1. Check SQL Server is running
+2. Verify connection string in producer/main.py line 12
+3. Test: sqlcmd -S localhost -U sa -P "yourpass" -Q "SELECT 1"
+4. Check firewall allows port 1433
+5. Enable TCP/IP in SQL Server Configuration Manager
+
+PROBLEM: Consumer can't connect to PostgreSQL
+──────────────────────────────────────────────
+SYMPTOMS:
+- Error: "connection refused"
+- Error: "password authentication failed"
+
+SOLUTIONS:
+1. Check PostgreSQL service: Get-Service postgresql-x64-18
+2. Start if stopped: Start-Service postgresql-x64-18
+3. Test connection:
+   python -c "import psycopg2; psycopg2.connect(host='localhost', database='n4_analytics', user='postgres', password='root'); print('OK')"
+4. Verify password in consumer/main_postgres.py line 20-26
+
+PROBLEM: Data not flowing through pipeline
+───────────────────────────────────────────
+SYMPTOMS:
+- Insert in SQL Server
+- Nothing happens in Consumer logs
+
+TROUBLESHOOTING STEPS:
+1. Check CDC is enabled:
+   USE N4Universal;
+   SELECT is_cdc_enabled FROM sys.databases WHERE name = 'N4Universal';
+   -- Should return 1
+
+2. Check Producer logs - does it find changes?
+   Should see: "Found X changes from edi_error"
+
+3. Check Kafka has messages:
+   Open http://localhost:8080
+   Click topic: edi_error_events
+   See if messages are there
+
+4. Check Consumer is subscribed:
+   Should see: "Consumer started - Subscribed to: ['edi_error_events']"
+
+PROBLEM: "Duplicate gkey" error in Power BI
+────────────────────────────────────────────
+SYMPTOMS:
+- Error: "Column 'gkey' contains duplicate value"
+
+SOLUTION:
+- Use vw_edi_error_summary instead of edi_error_analytics
+- In Power BI Navigator, select the VIEW not the TABLE
+- The view handles duplicates correctly
+
+PROBLEM: Kafka containers won't start
+──────────────────────────────────────
+SYMPTOMS:
+- docker ps shows no containers
+- docker-compose up fails
+
+SOLUTIONS:
+1. Check Docker Desktop is running
+2. Check ports 9092, 29092, 2181, 8080 are not in use
+3. Restart Docker Desktop
+4. Remove old containers: docker-compose down
+5. Start fresh: docker-compose up -d --force-recreate
+
+PROBLEM: Old data re-appears (duplicates)
+──────────────────────────────────────────
+SYMPTOMS:
+- Same records inserted multiple times
+
+CAUSE:
+- LSN file got deleted
+- Consumer offset reset
+
+SOLUTION:
+1. Producer: Check edi_error_lsn.txt file exists
+2. Consumer: Check consumer group committed offsets
+3. To start fresh: Delete PostgreSQL data and reset both
+
+PROBLEM: Performance is slow
+────────────────────────────
+SYMPTOMS:
+- Lag > 1 minute
+- Messages pile up in Kafka
+
+SOLUTIONS:
+1. Increase Producer polling frequency (line 124: time.sleep(5))
+2. Use batch inserts in Consumer (insert 100 at a time)
+3. Add indexes to PostgreSQL tables
+4. Scale to multiple consumers
+
+PROBLEM: Can't see data in Power BI
+────────────────────────────────────
+SYMPTOMS:
+- Connected but table is empty
+
+TROUBLESHOOTING:
+1. Verify data is in PostgreSQL:
+   SELECT COUNT(*) FROM edi_error_analytics;
+2. Verify you selected vw_edi_error_summary
+3. Click Refresh in Power BI
+4. Check connection credentials
+5. Try reconnecting (delete and re-add data source)
+
+================================================================================
+13. FILES AND THEIR PURPOSE
+================================================================================
+
+PROJECT ROOT: C:\powerbi work\
+──────────────────────────────
+
+docker-compose.yml
+  - Docker configuration for Kafka, Zookeeper, Kafka-UI
+  - Defines services, ports, environment variables
+
+PRODUCER FILES:
+───────────────
+producer/main.py
+  - Main Producer script
+  - Connects to SQL Server, reads CDC
+  - Publishes to Kafka
+  - Line 12: SQL Server connection string
+
+producer/requirements.txt
+  - Python dependencies for Producer
+  - pyodbc (SQL Server connector)
+  - confluent-kafka (Kafka client)
+
+producer/edi_error_lsn.txt
+  - Tracks last processed LSN
+  - Auto-created by Producer
+  - Format: Hex string like "00000027000003f80003"
+
+CONSUMER FILES:
+───────────────
+consumer/main_postgres.py
+  - Main Consumer script
+  - Subscribes to Kafka topic
+  - Writes to PostgreSQL
+  - Line 20-26: PostgreSQL connection
+
+consumer/requirements.txt
+  - Python dependencies for Consumer
+  - confluent-kafka (Kafka client)
+  - psycopg2 (PostgreSQL connector)
+
+SQL FILES:
+──────────
+create_local_postgres_tables.sql
+  - Creates edi_error_analytics table
+  - Creates vw_edi_error_summary view
+  - Creates indexes
+
+enable-edi-cdc.sql
+  - Enables CDC on SQL Server tables
+  - Enables edi_error and other EDI tables
+
+insert-test-data-ssms.sql
+  - Sample INSERT statements
+  - Use in SSMS to test pipeline
+
+test-insert-edi-error.sql
+  - Another test data file
+  - Creates test errors in SQL Server
+
+POWERSHELL SCRIPTS:
+───────────────────
+test-full-pipeline.ps1
+  - Automated pipeline test
+  - Inserts data, waits, verifies
+  - Shows PASS/FAIL result
+
+test-local-n4-analytics.ps1
+  - Tests local PostgreSQL connection
+  - Verifies tables and views exist
+  - Shows sample data
+
+verify-pipeline-simple.ps1
+  - Quick check of all components
+  - Shows Docker, PostgreSQL, Kafka status
+
+monitor.ps1
+  - Watches producer/consumer logs
+  - Shows real-time activity
+
+check-status.ps1
+  - Shows current pipeline status
+  - Displays record counts
+
+DOCUMENTATION FILES:
+────────────────────
+README.md
+  - Project overview
+
+HOW_TO_RUN_PROJECT.md
+  - Detailed running instructions
+
+QUICK_START.md
+  - 3-step quick start guide
+
+FILES_TO_CHANGE_FOR_VM.md
+  - How to connect to SQL Server VM
+
+LOCAL_POSTGRES_POWERBI_GUIDE.md
+  - Power BI connection guide
+
+POWERBI_QUICK_FIX.md
+  - Fix for duplicate gkey error
+
+COMPLETE_PROJECT_GUIDE.txt
+  - This file! Complete beginner guide
+
+================================================================================
+14. GLOSSARY OF TERMS
+================================================================================
+
+Analytics Database
+  A database optimized for reading/reporting (PostgreSQL in our case)
+
+Broker
+  Another name for Kafka server (message middleman)
+
+CDC (Change Data Capture)
+  SQL Server feature that tracks INSERT/UPDATE/DELETE operations
+
+Commit
+  Confirming a database transaction is permanent
+
+Consumer
+  Program that reads messages from Kafka (our Python script)
+
+Consumer Group
+  Collection of consumers sharing workload (we have 1)
+
+Container
+  Isolated environment running software (Docker)
+
+DirectQuery
+  Power BI mode that queries database live (instead of loading data)
+
+Docker Compose
+  Tool to run multiple Docker containers together
+
+ETL (Extract, Transform, Load)
+  Traditional data pipeline approach (batch processing)
+
+Event Streaming
+  Continuous flow of data events (what Kafka does)
+
+gkey
+  Business identifier from source system (can have duplicates)
+
+Kafka
+  Distributed streaming platform (LinkedIn created it)
+
+Kafka Topic
+  Category/channel for messages (like edi_error_events)
+
+LSN (Log Sequence Number)
+  Unique identifier for database changes in SQL Server
+
+Message Queue
+  System that stores and delivers messages (Kafka)
+
+Offset
+  Sequential ID for messages in Kafka topic
+
+Operational Database
+  Database for day-to-day business (SQL Server in our case)
+
+Partition
+  Subdivision of Kafka topic for parallelism
+
+Polling
+  Repeatedly checking for new data (Producer does this)
+
+Producer
+  Program that sends messages to Kafka (our Python script)
+
+Real-Time
+  Data processing with minimal delay (seconds not hours)
+
+Streaming
+  Continuous flow of data (opposite of batch)
+
+View (Database)
+  Virtual table based on a query (vw_edi_error_summary)
+
+Zookeeper
+  Coordination service for Kafka cluster
+
+================================================================================
+FINAL NOTES
+================================================================================
+
+CONGRATULATIONS!
+You now understand this entire project from top to bottom.
+
+KEY TAKEAWAYS:
+✓ This is a real-time data pipeline
+✓ Data flows: SQL Server → Kafka → PostgreSQL → Power BI
+✓ Total latency: 10-20 seconds
+✓ CDC ensures no data loss
+✓ Kafka makes it scalable and reliable
+✓ PostgreSQL separates analytics from operations
+✓ Power BI displays business intelligence
+
+TO RUN:
+1. Start Docker (Kafka)
+2. Start Producer (Python)
+3. Start Consumer (Python)
+4. Insert data in SQL Server
+5. Refresh Power BI
+
+TO TEST:
+- Run: .\test-full-pipeline.ps1
+- Or manually insert in SSMS and watch logs
+
+REMEMBER:
+- Keep Producer and Consumer running
+- Click Refresh in Power BI to see new data
+- Check Kafka UI at http://localhost:8080 if debugging
+
+NEXT STEPS:
+- Customize for your tables
+- Add error handling
+- Create Power BI dashboards
+- Share with your team!
+
+Good luck with your real-time analytics! 🚀
+
+================================================================================
+END OF GUIDE
+================================================================================
+

@@ -1,0 +1,5 @@
+__$operation,__$update_mask,__$start_lsn,__$seqval,gkey,ediproc_gkey,editran_gkey,msg_key,msg_parms,msg_field,severity,created,creator,changed,changer,msg_parms_string,is_active,err_alert,operation
+2,3fff,00001811000015500006,00001811000015500003,248,57042,,TEST_CDC_PIPELINE_ERROR,Test error from CDC pipeline,test_field,ERROR,2026-06-19T12:07:55.673000,CDC_TEST,2026-06-19T12:07:55.673000,CDC_TEST,This is a test message for CDC pipeline,True,CDC Pipeline Test Alert,INSERT
+2,3fff,00001811000015580005,00001811000015580002,249,57042,,INVALID_DATA_FORMAT,,,WARNING,2026-06-19T12:07:55.677000,CDC_TEST,,,,True,,INSERT
+2,3fff,00001811000015600005,00001811000015600002,250,57042,,CONNECTION_TIMEOUT,,,ERROR,2026-06-19T12:07:55.680000,CDC_TEST,,,Connection to external system timed out after 30 seconds,True,,INSERT
+2,3fff,00001812000022580005,00001812000022580002,253,888,,PIPELINE_TEST,,,ERROR,2026-06-20T09:32:08.573000,ME,,,Testing!,True,,INSERT

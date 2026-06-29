@@ -1,0 +1,26 @@
+# Logs
+*.log
+*.err.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.venv/
+venv/
+env/
+
+# CDC state file (runtime data)
+producer/*_lsn.txt
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local helper / test scripts (generated)
+_check_sql.py
+_e2e_test.py
+
